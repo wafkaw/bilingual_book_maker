@@ -53,6 +53,18 @@ class EPUBBookLoader(BaseBookLoader):
             source_lang=source_lang,
             **prompt_config_to_kwargs(prompt_config),
         )
+        # Store translator initialization parameters for thread-local instances
+        self._translator_init_params = {
+            "model": model,
+            "key": key,
+            "language": language,
+            "api_base": model_api_base,
+            "context_flag": context_flag,
+            "context_paragraph_limit": context_paragraph_limit,
+            "temperature": temperature,
+            "source_lang": source_lang,
+            "prompt_config": prompt_config,
+        }
         self.is_test = is_test
         self.test_num = test_num
         self.translate_tags = "p"
@@ -204,11 +216,17 @@ class EPUBBookLoader(BaseBookLoader):
             else:
                 t_text = self.translate_model.translate(new_p.text)
             if t_text is None or t_text == "":
-                # Translation failed or was filtered - use original text
+                # Translation failed - save progress and abort
                 print(
-                    f"[yellow]⚠ Translation returned None/empty - using original text[/yellow]"
+                    f"[red]✗ Translation failed at paragraph {index}[/red]"
                 )
-                t_text = new_p.text
+                print(f"[red]Original text: {new_p.text[:100]}...[/red]")
+                self._save_progress()
+                raise Exception(
+                    f"Translation failed at paragraph {index}: "
+                    f"API returned None/empty response. "
+                    f"Progress saved. You can resume with --resume parameter."
+                )
             if type(p) is NavigableString:
                 new_p = t_text
                 self.p_to_save.append(new_p)
@@ -621,7 +639,19 @@ class EPUBBookLoader(BaseBookLoader):
                             chapter_context_list,
                             chapter_translated_list,
                         )
-                        t_text = "" if t_text is None else t_text
+                        if t_text is None or t_text == "":
+                            # Translation failed - save progress and abort
+                            print(
+                                f"[red]✗ Translation failed at paragraph {index}[/red]"
+                            )
+                            print(f"[red]Original text: {new_p.text[:100]}...[/red]")
+                            with self._progress_lock:
+                                self._save_progress()
+                            raise Exception(
+                                f"Translation failed at paragraph {index}: "
+                                f"API returned None/empty response. "
+                                f"Progress saved. You can resume with --resume parameter."
+                            )
                         with self._progress_lock:
                             self.p_to_save.append(t_text)
 
@@ -651,8 +681,41 @@ class EPUBBookLoader(BaseBookLoader):
 
     def _create_chapter_translator(self):
         """Create a translator instance for a specific chapter with independent context."""
-        # Return the main translator - we'll handle context at the chapter level
-        return self.translate_model
+        # Create a new translator instance for thread safety
+        params = self._translator_init_params
+        model_class = params["model"]
+
+        # Create new instance with stored parameters
+        # Build kwargs dictionary
+        kwargs = {
+            "api_base": params["api_base"],
+            "context_flag": params["context_flag"],
+            "context_paragraph_limit": params["context_paragraph_limit"],
+            "temperature": params["temperature"],
+            "source_lang": params["source_lang"],
+        }
+        # Add prompt config kwargs
+        kwargs.update(prompt_config_to_kwargs(params["prompt_config"]))
+
+        new_translator = model_class(
+            params["key"],
+            params["language"],
+            **kwargs,
+        )
+
+        # Copy additional state from the original translator
+        # Model list and current model selection
+        if hasattr(self.translate_model, 'model_list'):
+            new_translator.model_list = self.translate_model.model_list.copy() if self.translate_model.model_list else None
+        if hasattr(self.translate_model, 'model'):
+            new_translator.model = self.translate_model.model
+
+        # For GLM/Zhipu translators, copy model-specific settings
+        if hasattr(self.translate_model, 'set_glm_model'):
+            # GLM model already set via model parameter, no need to set again
+            pass
+
+        return new_translator
 
     def _translate_with_chapter_context(
         self, translator, text, chapter_context_list, chapter_translated_list
@@ -661,26 +724,27 @@ class EPUBBookLoader(BaseBookLoader):
         if not translator.context_flag:
             return translator.translate(text)
 
-        # Temporarily replace global context with chapter context
+        # Each thread has its own translator instance, so we can directly set context
+        # Save original context to restore later if needed (though not necessary since translator is thread-local)
         original_context = getattr(translator, "context_list", [])
         original_translated = getattr(translator, "context_translated_list", [])
 
         try:
-            # Use chapter-specific context
+            # Set chapter-specific context
             translator.context_list = chapter_context_list.copy()
             translator.context_translated_list = chapter_translated_list.copy()
 
             # Perform translation
             result = translator.translate(text)
 
-            # Update chapter context
+            # Update chapter context from translator (which may have been modified by save_context)
             chapter_context_list[:] = translator.context_list
             chapter_translated_list[:] = translator.context_translated_list
 
             return result
 
         finally:
-            # Restore original context
+            # Restore original context (optional, but keeps translator clean for next use)
             translator.context_list = original_context
             translator.context_translated_list = original_translated
 

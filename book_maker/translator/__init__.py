@@ -43,6 +43,7 @@ MODEL_DICT = {
     "qwen-mt-plus": QwenTranslator,
     "glm": ZhipuTranslator,
     "glm-4-flash": ZhipuTranslator,
+    "glm-4.6v-flash": ZhipuTranslator,
     "glm-4-air": ZhipuTranslator,
     "glm-4-airx": ZhipuTranslator,
     "glm-4-plus": ZhipuTranslator,

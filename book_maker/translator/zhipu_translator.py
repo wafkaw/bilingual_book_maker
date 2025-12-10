@@ -7,6 +7,7 @@ from .chatgptapi_translator import ChatGPTAPI
 
 GLM_MODEL_LIST = [
     "GLM-4-Flash",
+    "GLM-4.6V-Flash",
     "GLM-4-Air",
     "GLM-4-AirX",
     "GLM-4-Plus",
@@ -59,6 +60,9 @@ class ZhipuTranslator(ChatGPTAPI):
         while attempt_count < max_attempts:
             try:
                 t_text = self.get_translation(text)
+                # Strip unwanted tags (specifically for GLM-4.6V-Flash)
+                if t_text:
+                    t_text = t_text.replace("<|begin_of_box|>", "").replace("<|end_of_box|>", "")
                 break
             except APIError as e:
                 # Check if this is a content filter error (Zhipu error code 1301)
@@ -109,6 +113,7 @@ class ZhipuTranslator(ChatGPTAPI):
         model_mapping = {
             "glm": "GLM-4-Flash",
             "glm-4-flash": "GLM-4-Flash",
+            "glm-4.6v-flash": "GLM-4.6V-Flash",
             "glm-4-air": "GLM-4-Air",
             "glm-4-airx": "GLM-4-AirX",
             "glm-4-plus": "GLM-4-Plus",

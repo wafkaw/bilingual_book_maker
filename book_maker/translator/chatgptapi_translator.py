@@ -183,12 +183,13 @@ class ChatGPTAPI(Base):
 
     def save_context(self, text, t_text):
         if self.context_paragraph_limit > 0:
-            self.context_list.append(text)
-            self.context_translated_list.append(t_text)
-            # Remove the oldest context
-            if len(self.context_list) > self.context_paragraph_limit:
-                self.context_list.pop(0)
-                self.context_translated_list.pop(0)
+            with self._api_lock:
+                self.context_list.append(text)
+                self.context_translated_list.append(t_text)
+                # Remove the oldest context
+                if len(self.context_list) > self.context_paragraph_limit:
+                    self.context_list.pop(0)
+                    self.context_translated_list.pop(0)
 
     def translate(self, text, needprint=True):
         start_time = time.time()
